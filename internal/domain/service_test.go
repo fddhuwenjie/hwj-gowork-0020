@@ -73,6 +73,50 @@ func TestProcessOrder(t *testing.T) {
 	}
 }
 
+func TestProcessSkipDoesNotAdvance(t *testing.T) {
+	// 复现修配批次刚建立、瓦件尚未完成清理即登记补配的越级问题：
+	// 登记应被拒绝，且瓦件工序状态不得前进、不得留下记录。
+	s := newTestService()
+	batchID, tileID, _ := setupBatch(t, s)
+
+	// 批次刚建立，瓦件当前工序为清理
+	state, _ := s.GetBatchTileState(batchID, tileID)
+	if state.CurrentStep != StepCleaning {
+		t.Fatalf("初始工序应为清理, 得到 %s", state.CurrentStep)
+	}
+
+	// 未完成清理即登记补配，应失败
+	_, err := s.RecordProcess(batchID, tileID, StepRepair, ResultSuccess, "越级补配")
+	if err != ErrInvalidProcessOrder {
+		t.Fatalf("越级补配期望 ErrInvalidProcessOrder, 得到 %v", err)
+	}
+
+	// 状态不得前进：仍处于清理，且未标记合格
+	state, _ = s.GetBatchTileState(batchID, tileID)
+	if state.CurrentStep != StepCleaning {
+		t.Fatalf("越级登记被拒后工序不应前进, 得到 %s", state.CurrentStep)
+	}
+	if state.Accepted {
+		t.Fatal("越级登记被拒后不应标记为合格")
+	}
+
+	// 不得留下任何工序记录
+	if records := s.ListBatchRecords(batchID); len(records) != 0 {
+		t.Fatalf("越级登记被拒后不应留下记录, 得到 %d 条", len(records))
+	}
+
+	// 进一步：越级登记养护、验收同样应被拒绝
+	for _, bad := range []ProcessStep{StepMaintenance, StepAcceptance} {
+		if _, err := s.RecordProcess(batchID, tileID, bad, ResultSuccess, ""); err != ErrInvalidProcessOrder {
+			t.Fatalf("越级登记 %s 期望 ErrInvalidProcessOrder, 得到 %v", bad, err)
+		}
+	}
+	state, _ = s.GetBatchTileState(batchID, tileID)
+	if state.CurrentStep != StepCleaning {
+		t.Fatalf("越级登记被拒后工序仍应为清理, 得到 %s", state.CurrentStep)
+	}
+}
+
 func TestDuplicateAssignment(t *testing.T) {
 	s := newTestService()
 	// 创建两个瓦件

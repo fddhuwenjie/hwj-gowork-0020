@@ -202,9 +202,10 @@ func (s *Service) RecordProcess(batchID, tileID int, step ProcessStep, result Pr
 	if step != StepAcceptance && result == ResultFailure {
 		return ProcessRecord{}, ErrInvalidResult
 	}
-	// 校验工序顺序
-	expectedStep := state.CurrentStep
-	if step != expectedStep && step != StepRepair {
+	// 校验工序顺序：登记的工序必须与瓦件当前所处工序一致。
+	// 验收不合格回到补配阶段时，CurrentStep 已被置为 StepRepair，
+	// 因此返工补配同样满足 step == CurrentStep，无需额外放行补配步骤。
+	if step != state.CurrentStep {
 		return ProcessRecord{}, ErrInvalidProcessOrder
 	}
 	// 创建记录
