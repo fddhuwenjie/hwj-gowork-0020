@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"sort"
 	"testing"
 
 	. "tile-repair/internal/domain"
@@ -253,6 +254,92 @@ func TestPendingAcceptance(t *testing.T) {
 	pending, _ = s.GetPendingAcceptance(batchID)
 	if len(pending) != 0 {
 		t.Fatalf("期望 0 个待验收, 得到 %d", len(pending))
+	}
+}
+
+// TestReworkCompleteRecordSaved 验证验收失败后状态正确回退到补配，
+// 且重新补配、养护、验收合格的完整记录按序正常保存。
+// 这是返工流程的核心保障：失败记录与重新通过的记录都需完整保留。
+func TestReworkCompleteRecordSaved(t *testing.T) {
+	s := newTestService()
+	batchID, tileID, _ := setupBatch(t, s)
+
+	// 首轮：清理 → 补配 → 养护 → 验收失败
+	if _, err := s.RecordProcess(batchID, tileID, StepCleaning, ResultSuccess, "首轮清理"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordProcess(batchID, tileID, StepRepair, ResultSuccess, "首轮补配"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordProcess(batchID, tileID, StepMaintenance, ResultSuccess, "首轮养护"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordProcess(batchID, tileID, StepAcceptance, ResultFailure, "验收不合格"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 失败验收后状态必须回退到补配（而非养护），否则后续补配会被判为顺序错误
+	state, err := s.GetBatchTileState(batchID, tileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.CurrentStep != StepRepair {
+		t.Fatalf("验收失败后应回退到补配阶段, 得到 %s", state.CurrentStep)
+	}
+	if state.Accepted {
+		t.Fatal("验收失败的瓦件不应被标记为已验收合格")
+	}
+
+	// 返工：重新补配 → 养护 → 验收合格
+	if _, err := s.RecordProcess(batchID, tileID, StepRepair, ResultSuccess, "重新补配"); err != nil {
+		t.Fatalf("返工重新补配应成功, 实际错误: %v", err)
+	}
+	if _, err := s.RecordProcess(batchID, tileID, StepMaintenance, ResultSuccess, "重新养护"); err != nil {
+		t.Fatalf("返工重新养护应成功, 实际错误: %v", err)
+	}
+	if _, err := s.RecordProcess(batchID, tileID, StepAcceptance, ResultSuccess, "返工验收合格"); err != nil {
+		t.Fatalf("返工验收合格应成功, 实际错误: %v", err)
+	}
+
+	// 最终状态：已验收合格，且记录完整保留
+	state, _ = s.GetBatchTileState(batchID, tileID)
+	if !state.Accepted {
+		t.Fatal("完成返工验收后应标记为已验收合格")
+	}
+
+	// 期望的完整工序记录序列（按提交顺序）
+	want := []struct {
+		step   ProcessStep
+		result ProcessResult
+		note   string
+	}{
+		{StepCleaning, ResultSuccess, "首轮清理"},
+		{StepRepair, ResultSuccess, "首轮补配"},
+		{StepMaintenance, ResultSuccess, "首轮养护"},
+		{StepAcceptance, ResultFailure, "验收不合格"},
+		{StepRepair, ResultSuccess, "重新补配"},
+		{StepMaintenance, ResultSuccess, "重新养护"},
+		{StepAcceptance, ResultSuccess, "返工验收合格"},
+	}
+
+	records := s.ListBatchRecords(batchID)
+	if len(records) != len(want) {
+		t.Fatalf("期望 %d 条记录, 得到 %d", len(want), len(records))
+	}
+
+	// ListRecordsByBatch 按 map 遍历返回，顺序不确定，按记录 ID（递增=提交顺序）排序后再比对
+	sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
+	for i, w := range want {
+		r := records[i]
+		if r.BatchID != batchID || r.TileID != tileID {
+			t.Fatalf("第 %d 条记录归属错误: batch=%d tile=%d", i, r.BatchID, r.TileID)
+		}
+		if r.Step != w.step || r.Result != w.result {
+			t.Fatalf("第 %d 条记录期望 %s/%s, 得到 %s/%s", i, w.step, w.result, r.Step, r.Result)
+		}
+		if r.Note != w.note {
+			t.Fatalf("第 %d 条记录备注期望 %q, 得到 %q", i, w.note, r.Note)
+		}
 	}
 }
 
