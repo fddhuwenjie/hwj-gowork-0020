@@ -281,7 +281,7 @@ func (s *Service) CloseBatch(batchID int) error {
 		return ErrBatchAlreadyClosed
 	}
 	for _, state := range batch.Tiles {
-		if state.CurrentStep == StepCleaning {
+		if !state.Accepted {
 			return ErrBatchNotEmpty
 		}
 	}
