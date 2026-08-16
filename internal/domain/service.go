@@ -261,7 +261,7 @@ func (s *Service) GetPendingAcceptance(batchID int) ([]int, error) {
 	var pending []int
 	for tileID, state := range batch.Tiles {
 		// 等待验收：当前步骤为验收且尚未验收合格
-		if state.CurrentStep == StepAcceptance {
+		if state.CurrentStep == StepAcceptance && !state.Accepted {
 			pending = append(pending, tileID)
 		}
 	}

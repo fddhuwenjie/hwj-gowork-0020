@@ -256,6 +256,75 @@ func TestPendingAcceptance(t *testing.T) {
 	}
 }
 
+// TestPendingAcceptanceMixedTiles 验收合格与待验收瓦件并存时，
+// 仅尚未验收合格的瓦件出现在待验收列表中（已验收合格的瓦件不再列出）。
+func TestPendingAcceptanceMixedTiles(t *testing.T) {
+	s := newTestService()
+	worker, err := s.CreateWorker("测试人员")
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := s.CreateBatch("混合批次", []int{worker.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 三个瓦件：accepted 将验收合格，pending 将停在待验收阶段
+	accepted, err := s.CreateTile("已验收瓦", "位置1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.CreateTile("待验收瓦", "位置2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateTile("另一已验收瓦", "位置3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddTilesToBatch(batch.ID, []int{accepted.ID, pending.ID, other.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 推进 accepted 与 other 到验收合格
+	fullyAdvance := func(tileID int) {
+		if _, err := s.RecordProcess(batch.ID, tileID, StepCleaning, ResultSuccess, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RecordProcess(batch.ID, tileID, StepRepair, ResultSuccess, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RecordProcess(batch.ID, tileID, StepMaintenance, ResultSuccess, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RecordProcess(batch.ID, tileID, StepAcceptance, ResultSuccess, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fullyAdvance(accepted.ID)
+	fullyAdvance(other.ID)
+
+	// 推进 pending 到待验收（尚未验收）
+	if _, err := s.RecordProcess(batch.ID, pending.ID, StepCleaning, ResultSuccess, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordProcess(batch.ID, pending.ID, StepRepair, ResultSuccess, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordProcess(batch.ID, pending.ID, StepMaintenance, ResultSuccess, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.GetPendingAcceptance(batch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 仅 pending 出现，已验收的 accepted 与 other 不应出现
+	if len(got) != 1 || got[0] != pending.ID {
+		t.Fatalf("期望待验收瓦件 [%d], 得到 %v", pending.ID, got)
+	}
+}
+
 func TestAcceptedTileCannotReenterProcess(t *testing.T) {
 	s := newTestService()
 	batchID, tileID, _ := setupBatch(t, s)
