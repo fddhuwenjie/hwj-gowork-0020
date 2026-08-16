@@ -204,7 +204,7 @@ func (s *Service) RecordProcess(batchID, tileID int, step ProcessStep, result Pr
 	}
 	// 校验工序顺序
 	expectedStep := state.CurrentStep
-	if step != expectedStep {
+	if step != expectedStep && step != StepRepair {
 		return ProcessRecord{}, ErrInvalidProcessOrder
 	}
 	// 创建记录
