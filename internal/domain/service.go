@@ -147,7 +147,7 @@ func (s *Service) AddTilesToBatch(batchID int, tileIDs []int) (RepairBatch, erro
 		}
 		batches := s.store.ListBatches()
 		for _, b := range batches {
-			if b.ID != batchID && !b.Open {
+			if b.ID != batchID && b.Open {
 				if _, exists := b.Tiles[tileID]; exists {
 					return RepairBatch{}, ErrTileInActiveBatch
 				}
