@@ -241,7 +241,7 @@ func (s *Service) RecordProcess(batchID, tileID int, step ProcessStep, result Pr
 			state.Accepted = true
 		} else {
 			// 验收失败，回到补配阶段
-			state.CurrentStep = StepRepair
+			state.CurrentStep = StepMaintenance
 		}
 	}
 	if err := s.store.UpdateBatch(batch); err != nil {
